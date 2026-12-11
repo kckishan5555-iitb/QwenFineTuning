@@ -3,8 +3,9 @@ import re
 # Define placeholders for dataset paths
 
 MACHINE_OPENING = {
-    "annotation_path": "/content/drive/MyDrive/video_analytics_task/finetuning/dataset/train.json",
-    "data_path": "/content/drive/MyDrive/video_analytics_task/finetuning/dataset",
+    "annotation_path": 
+    "/kaggle/input/datasets/kishanchouhan55iitb/videodataset/train.json",
+    "data_path": "/kaggle/input/datasets/kishanchouhan55iitb/videodataset/",
 }
 
 CAMBRIAN_737K = {
