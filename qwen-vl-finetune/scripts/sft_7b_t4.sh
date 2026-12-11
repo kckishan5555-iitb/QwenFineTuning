@@ -81,8 +81,8 @@ torchrun \
  \
  --video_fps 1 \
  \
- --video_min_frames 10 \
- --video_max_frames 10 \
+ --video_min_frames 8 \
+ --video_max_frames 8 \
  \
  --video_min_pixels 12544 \
  --video_max_pixels 12544 \
