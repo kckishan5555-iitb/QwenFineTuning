@@ -138,7 +138,7 @@ def train(attn_implementation="flash_attention_2"):
             attn_implementation=attn_implementation,
             quantization_config=bnb_config,
             torch_dtype=torch.float16,
-            device_map=None,
+            device_map="auto",
         )
         
         data_args.model_type = "qwen2.5vl"

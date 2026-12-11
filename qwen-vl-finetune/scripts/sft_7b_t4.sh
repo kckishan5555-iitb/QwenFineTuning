@@ -33,7 +33,7 @@ OUTPUT_DIR=/kaggle/working/qwen_finetuned_output
 # =====================================================
 
 torchrun \
- --nproc_per_node=2 \
+ --nproc_per_node=1 \
  --master_addr=${MASTER_ADDR} \
  --master_port=${MASTER_PORT} \
  ${ENTRY_FILE} \
