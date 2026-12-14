@@ -132,14 +132,36 @@ def train(attn_implementation="flash_attention_2"):
             # dtype=(torch.bfloat16 if training_args.bf16 else None),
         # )
         
+        ################
+        
+        import os
+        import torch
+
+        local_rank = int(os.environ.get("LOCAL_RANK", "0"))
+
+        torch.cuda.set_device(local_rank)
+
+        device_map = {"": local_rank}
+
         model = Qwen2_5_VLForConditionalGeneration.from_pretrained(
             model_args.model_name_or_path,
             cache_dir=training_args.cache_dir,
             attn_implementation=attn_implementation,
             quantization_config=bnb_config,
             torch_dtype=torch.float16,
-            device_map="auto",
+            device_map=device_map,
         )
+                
+        ################
+        
+        # model = Qwen2_5_VLForConditionalGeneration.from_pretrained(
+            # model_args.model_name_or_path,
+            # cache_dir=training_args.cache_dir,
+            # attn_implementation=attn_implementation,
+            # quantization_config=bnb_config,
+            # torch_dtype=torch.float16,
+            # device_map="auto",
+        # )
         
         data_args.model_type = "qwen2.5vl"
     else:
@@ -180,34 +202,51 @@ def train(attn_implementation="flash_attention_2"):
 
     if training_args.lora_enable:
         from peft import LoraConfig, get_peft_model, TaskType
+        from peft import prepare_model_for_kbit_training
+
         print("LoRA enabled")
 
+        # Freeze original model parameters
         for p in model.parameters():
             p.requires_grad = False
 
+        # LoRA configuration
         lora_config = LoraConfig(
             r=training_args.lora_r or 64,
             lora_alpha=training_args.lora_alpha or 128,
             lora_dropout=training_args.lora_dropout or 0.05,
-            target_modules=["q_proj", "k_proj", "v_proj", "o_proj"],  # Qwen 的 attention 线性层
+            target_modules=["q_proj", "k_proj", "v_proj", "o_proj"],
             bias="none",
             task_type=TaskType.CAUSAL_LM,
         )
-        
-        from peft import prepare_model_for_kbit_training
+
+        # Prepare quantized model for training
         model = prepare_model_for_kbit_training(model)
-        
+
+        # Attach LoRA adapters
         model = get_peft_model(model, lora_config)
+
+        # Print trainable parameters only from rank 0
+        import os
+
+        if int(os.environ.get("RANK", "0")) == 0:
+            print("\n========== TRAINABLE PARAMETERS ==========")
+            model.print_trainable_parameters()
+            print("==========================================\n")
+
     else:
         set_model(model_args, model)
 
-        if torch.distributed.get_rank() == 0:
-            model.visual.print_trainable_parameters()
-            model.model.print_trainable_parameters()
-    
-    data_module = make_supervised_data_module(processor, data_args=data_args)
+    data_module = make_supervised_data_module(
+        processor,
+        data_args=data_args
+    )
+
     trainer = Trainer(
-        model=model, processing_class=tokenizer, args=training_args, **data_module
+        model=model,
+        processing_class=tokenizer,
+        args=training_args,
+        **data_module
     )
 
     if list(pathlib.Path(training_args.output_dir).glob("checkpoint-*")):

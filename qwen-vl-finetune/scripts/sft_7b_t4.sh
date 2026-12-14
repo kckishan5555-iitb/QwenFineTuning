@@ -1,4 +1,5 @@
 #!/bin/bash
+set -e
 
 # =====================================================
 # Distributed Configuration
@@ -8,34 +9,37 @@ MASTER_ADDR=${MASTER_ADDR:-"127.0.0.1"}
 MASTER_PORT=${MASTER_PORT:-29500}
 
 export CUDA_VISIBLE_DEVICES=0,1
+export OMP_NUM_THREADS=1
+export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
 
 # =====================================================
 # Model Configuration
 # =====================================================
 
-MODEL=Qwen/Qwen2.5-VL-7B-Instruct
-ENTRY_FILE=qwenvl/train/train_qwen.py
+MODEL="Qwen/Qwen2.5-VL-7B-Instruct"
+ENTRY_FILE="qwenvl/train/train_qwen.py"
 
 # =====================================================
 # Dataset Configuration
 # =====================================================
 
-DATASET=machine_opening
+DATASET="machine_opening"
 
 # =====================================================
 # Output Directory
 # =====================================================
 
-OUTPUT_DIR=/kaggle/working/qwen_finetuned_output
+OUTPUT_DIR="/kaggle/working/qwen_finetuned_output"
+
+mkdir -p "${OUTPUT_DIR}"
 
 # =====================================================
-# Launch Training
+# Launch Distributed Training
 # =====================================================
 
 torchrun \
- --nproc_per_node=1 \
- --master_addr=${MASTER_ADDR} \
- --master_port=${MASTER_PORT} \
+ --standalone \
+ --nproc_per_node=2 \
  ${ENTRY_FILE} \
  \
  --model_name_or_path ${MODEL} \
@@ -80,7 +84,6 @@ torchrun \
  --dataloader_num_workers 2 \
  \
  --video_fps 1 \
- \
  --video_min_frames 8 \
  --video_max_frames 8 \
  \
