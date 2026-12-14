@@ -121,7 +121,7 @@ torchrun \
     \
     --eval_strategy no \
     \
-    --model_max_length 1024 \
+    --model_max_length 512 \
     \
     --gradient_checkpointing True \
     --gradient_checkpointing_kwargs '{"use_reentrant": false}' \
@@ -134,8 +134,8 @@ torchrun \
     --dataloader_num_workers 2 \
     \
     --video_fps 1 \
-    --video_min_frames 8 \
-    --video_max_frames 8 \
+    --video_min_frames 4 \
+    --video_max_frames 4 \
     \
     --video_min_pixels 12544 \
     --video_max_pixels 12544 \
