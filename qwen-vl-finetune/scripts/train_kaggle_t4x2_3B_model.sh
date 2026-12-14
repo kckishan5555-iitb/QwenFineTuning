@@ -36,7 +36,7 @@ DATASET="machine_opening"
 # -----------------------------------------------------
 
 # Separate output directory from previous 7B experiments
-OUTPUT_DIR="/kaggle/working/qwen2_5_vl_3b_output"
+OUTPUT_DIR="/kaggle/working/qwen2_5_vl_3b_10frames"
 
 mkdir -p "${OUTPUT_DIR}"
 
@@ -125,7 +125,7 @@ torchrun \
     \
     --eval_strategy no \
     \
-    --model_max_length 512 \
+    --model_max_length 2048 \
     \
     --gradient_checkpointing True \
     --gradient_checkpointing_kwargs '{"use_reentrant": false}' \
@@ -138,8 +138,8 @@ torchrun \
     --dataloader_num_workers 2 \
     \
     --video_fps 1 \
-    --video_min_frames 4 \
-    --video_max_frames 4 \
+    --video_min_frames 10 \
+    --video_max_frames 10 \
     \
     --video_min_pixels 12544 \
     --video_max_pixels 12544 \
