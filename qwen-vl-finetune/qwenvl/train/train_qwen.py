@@ -229,5 +229,5 @@ def train(attn_implementation="sdpa"):
 
 if __name__ == "__main__":
     logging.basicConfig(level=logging.WARNING)
-    # train(attn_implementation="sdpa")
-    train(attn_implementation="flash_attention_2")
+    train(attn_implementation="sdpa")
+    # train(attn_implementation="flash_attention_2")
