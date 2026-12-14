@@ -180,6 +180,11 @@ def train(attn_implementation="sdpa"):
         )
         model = get_peft_model(model, lora_config)
         if rank() == 0:
+            print(
+                "Gradient checkpointing:",
+                model.is_gradient_checkpointing
+            )
+        if rank() == 0:
             model.print_trainable_parameters()
         count = sum(p.numel() for p in model.parameters() if p.requires_grad)
         if count == 0:

@@ -92,8 +92,8 @@ torchrun \
     --data_packing False \
     \
     --lora_enable True \
-    --lora_r 16 \
-    --lora_alpha 32 \
+    --lora_r 8 \
+    --lora_alpha 16 \
     --lora_dropout 0.05 \
     \
     --tune_mm_vision False \
