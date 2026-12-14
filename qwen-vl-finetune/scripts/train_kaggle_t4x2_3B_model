@@ -1,0 +1,156 @@
+#!/bin/bash
+set -euo pipefail
+
+# =====================================================
+# KAGGLE T4 x2 - QWEN2.5-VL-3B QLORA TRAINING
+# =====================================================
+
+# -----------------------------------------------------
+# Distributed Configuration
+# -----------------------------------------------------
+
+export CUDA_VISIBLE_DEVICES=0,1
+export OMP_NUM_THREADS=1
+
+# Reduce CUDA memory fragmentation
+export PYTORCH_ALLOC_CONF=expandable_segments:True
+
+MASTER_PORT=${MASTER_PORT:-29500}
+
+# -----------------------------------------------------
+# Model Configuration
+# -----------------------------------------------------
+
+MODEL="Qwen/Qwen2.5-VL-3B-Instruct"
+
+ENTRY_FILE="qwenvl/train/train_qwen.py"
+
+# -----------------------------------------------------
+# Dataset Configuration
+# -----------------------------------------------------
+
+DATASET="machine_opening"
+
+# -----------------------------------------------------
+# Output Configuration
+# -----------------------------------------------------
+
+# Separate output directory from previous 7B experiments
+OUTPUT_DIR="/kaggle/working/qwen2_5_vl_3b_output"
+
+mkdir -p "${OUTPUT_DIR}"
+
+# -----------------------------------------------------
+# Training Mode
+# -----------------------------------------------------
+
+# SMOKE_TEST=1: Run 2 optimizer steps
+# SMOKE_TEST=0: Run full training
+
+SMOKE_TEST=${SMOKE_TEST:-1}
+
+if [ "${SMOKE_TEST}" = "1" ]; then
+    MAX_STEPS=2
+    echo "Running smoke test: 2 optimizer steps"
+else
+    MAX_STEPS=-1
+    echo "Running full training: 3 epochs"
+fi
+
+# -----------------------------------------------------
+# Training Information
+# -----------------------------------------------------
+
+echo "========================================"
+echo "Qwen2.5-VL-3B QLoRA Training"
+echo "========================================"
+
+echo "Model: ${MODEL}"
+echo "Dataset: ${DATASET}"
+echo "Output: ${OUTPUT_DIR}"
+echo "GPUs: 2 x Tesla T4"
+echo "LoRA Rank: 8"
+echo "LoRA Alpha: 16"
+echo "Frames: 4"
+echo "Max sequence length: 512"
+echo "Smoke test: ${SMOKE_TEST}"
+
+echo "========================================"
+
+# -----------------------------------------------------
+# Launch Distributed Training
+# -----------------------------------------------------
+
+torchrun \
+    --standalone \
+    --nnodes=1 \
+    --nproc_per_node=2 \
+    --master_port="${MASTER_PORT}" \
+    "${ENTRY_FILE}" \
+    \
+    --model_name_or_path "${MODEL}" \
+    --dataset_use "${DATASET}" \
+    \
+    --data_flatten False \
+    --data_packing False \
+    \
+    --lora_enable True \
+    --lora_r 8 \
+    --lora_alpha 16 \
+    --lora_dropout 0.05 \
+    \
+    --tune_mm_vision False \
+    --tune_mm_mlp False \
+    --tune_mm_llm True \
+    \
+    --output_dir "${OUTPUT_DIR}" \
+    \
+    --num_train_epochs 3 \
+    --max_steps "${MAX_STEPS}" \
+    \
+    --per_device_train_batch_size 1 \
+    --gradient_accumulation_steps 4 \
+    \
+    --learning_rate 2e-4 \
+    --weight_decay 0 \
+    --warmup_steps 0 \
+    --lr_scheduler_type cosine \
+    --max_grad_norm 1.0 \
+    \
+    --logging_steps 1 \
+    \
+    --save_strategy steps \
+    --save_steps 100 \
+    --save_total_limit 2 \
+    \
+    --eval_strategy no \
+    \
+    --model_max_length 512 \
+    \
+    --gradient_checkpointing True \
+    --gradient_checkpointing_kwargs '{"use_reentrant": false}' \
+    \
+    --ddp_find_unused_parameters False \
+    \
+    --fp16 True \
+    --bf16 False \
+    \
+    --dataloader_num_workers 2 \
+    \
+    --video_fps 1 \
+    --video_min_frames 4 \
+    --video_max_frames 4 \
+    \
+    --video_min_pixels 12544 \
+    --video_max_pixels 12544 \
+    \
+    --min_pixels 12544 \
+    --max_pixels 12544 \
+    \
+    --report_to none
+
+echo ""
+echo "========================================"
+echo "Training completed successfully"
+echo "Output: ${OUTPUT_DIR}"
+echo "========================================"
