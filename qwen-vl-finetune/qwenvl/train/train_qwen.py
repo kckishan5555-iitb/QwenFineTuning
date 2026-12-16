@@ -1,233 +1,623 @@
-# Adapted from FastChat and Stanford Alpaca.
-# Copyright 2023 Rohan Taori, Ishaan Gulrajani, Tianyi Zhang,
-# Yann Dubois, Xuechen Li.
+# Adapted from FastChat / Stanford Alpaca training code.
+# Original copyright:
+# Copyright 2023 Rohan Taori, Ishaan Gulrajani,
+# Tianyi Zhang, Yann Dubois, Xuechen Li.
+#
 # Licensed under the Apache License, Version 2.0.
 # http://www.apache.org/licenses/LICENSE-2.0
 
-"""Qwen VL supervised fine-tuning; optimized for Qwen2.5-VL QLoRA on T4 DDP.
-
-The loss-only forward wrapper prevents DDP from cloning full vocabulary logits.
-It does not eliminate logits allocated inside the underlying model or guarantee
-that 8-10 frame training fits within 15 GiB per T4.
-"""
-
-import logging
 import os
 import sys
+import re
+import logging
 from pathlib import Path
-from types import MethodType
 
 import torch
 import transformers
-from peft import LoraConfig, TaskType, get_peft_model, prepare_model_for_kbit_training
+import bitsandbytes as bnb
+
 from transformers import (
-    AutoProcessor, AutoTokenizer, BitsAndBytesConfig, Trainer,
-    Qwen2VLForConditionalGeneration, Qwen2_5_VLForConditionalGeneration,
-    Qwen3VLForConditionalGeneration, Qwen3VLMoeForConditionalGeneration,
+    Qwen2_5_VLForConditionalGeneration,
+    AutoProcessor,
+    AutoTokenizer,
+    BitsAndBytesConfig,
+    Trainer,
 )
 
+from peft import (
+    LoraConfig,
+    TaskType,
+    get_peft_model,
+    prepare_model_for_kbit_training,
+)
+
+# =====================================================
+# PROJECT IMPORTS
+# =====================================================
+
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
+
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from qwenvl.data.data_processor import make_supervised_data_module
-from qwenvl.train.argument import ModelArguments, DataArguments, TrainingArguments
+from qwenvl.data.data_processor import (
+    make_supervised_data_module,
+)
 
-logger = logging.getLogger(__name__)
+from qwenvl.train.argument import (
+    ModelArguments,
+    DataArguments,
+    TrainingArguments,
+)
+
+logging.basicConfig(level=logging.WARNING)
 
 
-def rank():
+# =====================================================
+# DISTRIBUTED UTILITIES
+# =====================================================
+
+def get_rank():
     return int(os.environ.get("RANK", "0"))
 
 
-def local_rank():
+def get_local_rank():
     return int(os.environ.get("LOCAL_RANK", "0"))
 
 
 def rank0_print(*args):
-    if rank() == 0:
+    if get_rank() == 0:
         print(*args, flush=True)
 
 
-def memory(stage):
-    device = torch.cuda.current_device()
+def print_gpu_memory(stage):
+
+    gpu = torch.cuda.current_device()
+
+    allocated = torch.cuda.memory_allocated(gpu) / 1024**3
+    reserved = torch.cuda.memory_reserved(gpu) / 1024**3
+    peak = torch.cuda.max_memory_allocated(gpu) / 1024**3
+
     print(
-        f"[rank {rank()}] {stage}: GPU {device}, "
-        f"allocated={torch.cuda.memory_allocated(device)/2**30:.2f} GiB, "
-        f"reserved={torch.cuda.memory_reserved(device)/2**30:.2f} GiB, "
-        f"peak={torch.cuda.max_memory_allocated(device)/2**30:.2f} GiB",
+        f"[Rank {get_rank()}] {stage}\n"
+        f"GPU: {gpu}\n"
+        f"Allocated: {allocated:.2f} GiB\n"
+        f"Reserved: {reserved:.2f} GiB\n"
+        f"Peak: {peak:.2f} GiB\n",
         flush=True,
     )
 
 
-def set_model(model_args, model):
-    """Retain original non-LoRA component tuning behavior."""
-    for parameter in model.parameters():
-        parameter.requires_grad_(False)
-    if model_args.tune_mm_vision:
-        for parameter in model.visual.parameters():
-            parameter.requires_grad_(True)
-    if model_args.tune_mm_mlp:
-        for parameter in model.visual.merger.parameters():
-            parameter.requires_grad_(True)
-    if model_args.tune_mm_llm:
-        language_model = getattr(model, "language_model", None)
-        if language_model is None:
-            language_model = getattr(model, "model", None)
-        if language_model is None:
-            raise RuntimeError("Language model module not found")
-        for parameter in language_model.parameters():
-            parameter.requires_grad_(True)
-        if hasattr(model, "lm_head"):
-            for parameter in model.lm_head.parameters():
-                parameter.requires_grad_(True)
+# =====================================================
+# 4-BIT QUANTIZATION CONFIGURATION
+# =====================================================
+
+def get_4bit_config():
+
+    return BitsAndBytesConfig(
+        load_in_4bit=True,
+        bnb_4bit_quant_type="nf4",
+        bnb_4bit_compute_dtype=torch.float16,
+        bnb_4bit_use_double_quant=True,
+    )
 
 
-def enable_loss_only_training_output(model):
-    """Return only the loss to DDP, avoiding _DDPSink cloning huge logits.
+# =====================================================
+# VERIFY QUANTIZATION
+# =====================================================
 
-    The underlying model still computes its standard causal LM loss. This
-    wrapper applies only to training calls with labels; inference is unchanged.
-    """
-    original_forward = model.forward
+def verify_quantization(model):
 
-    def loss_only_forward(self, *args, **kwargs):
-        result = original_forward(*args, **kwargs)
-        if self.training and kwargs.get("labels") is not None:
-            loss = result.loss if hasattr(result, "loss") else result[0]
-            if loss is None:
-                raise RuntimeError("Model did not return a training loss")
-            return {"loss": loss}
-        return result
+    quantized_layers = []
 
-    model.forward = MethodType(loss_only_forward, model)
+    for name, module in model.named_modules():
+
+        if isinstance(module, bnb.nn.Linear4bit):
+            quantized_layers.append(name)
+
+    rank0_print(
+        "\n========== QUANTIZATION VERIFICATION =========="
+    )
+
+    rank0_print(
+        "Quantized Linear4bit layers:",
+        len(quantized_layers),
+    )
+
+    if not quantized_layers:
+        raise RuntimeError(
+            "No 4-bit quantized layers found."
+        )
+
+    rank0_print(
+        "Example quantized layers:",
+        quantized_layers[:5],
+    )
+
+    rank0_print(
+        "===============================================\n"
+    )
+
+
+# =====================================================
+# SELECT LANGUAGE AND VISION LORA TARGETS
+# =====================================================
+
+def find_lora_targets(model, vision_last_n=4):
+
+    language_targets = []
+    vision_targets = []
+
+    # Supports both standard and quantized linear layers.
+    linear_types = (
+        torch.nn.Linear,
+        bnb.nn.Linear4bit,
+        bnb.nn.Linear8bitLt,
+    )
+
+    # ---------------------------------------------
+    # LANGUAGE ATTENTION TARGETS
+    # ---------------------------------------------
+
+    language_suffixes = (
+        "q_proj",
+        "k_proj",
+        "v_proj",
+        "o_proj",
+    )
+
+    for name, module in model.named_modules():
+
+        if not isinstance(module, linear_types):
+            continue
+
+        if name.startswith("model.layers."):
+
+            if name.endswith(language_suffixes):
+                language_targets.append(name)
+
+    # ---------------------------------------------
+    # VISION ATTENTION TARGETS
+    # ---------------------------------------------
+
+    vision_blocks = model.visual.blocks
+
+    total_blocks = len(vision_blocks)
+
+    start_block = max(
+        0,
+        total_blocks - vision_last_n,
+    )
+
+    selected_blocks = list(
+        range(start_block, total_blocks)
+    )
+
+    for name, module in model.named_modules():
+
+        if not isinstance(module, linear_types):
+            continue
+
+        match = re.match(
+            r"^visual\.blocks\.(\d+)\.attn\.(qkv|proj)$",
+            name,
+        )
+
+        if match is None:
+            continue
+
+        block_index = int(match.group(1))
+
+        if block_index in selected_blocks:
+            vision_targets.append(name)
+
+    # ---------------------------------------------
+    # VALIDATION
+    # ---------------------------------------------
+
+    rank0_print(
+        "\n========== LORA TARGET VERIFICATION =========="
+    )
+
+    rank0_print(
+        "Total vision blocks:",
+        total_blocks,
+    )
+
+    rank0_print(
+        "Selected vision blocks:",
+        selected_blocks,
+    )
+
+    rank0_print(
+        "Language targets:",
+        len(language_targets),
+    )
+
+    rank0_print(
+        "Vision targets:",
+        len(vision_targets),
+    )
+
+    if not language_targets:
+        raise RuntimeError(
+            "No language attention targets found."
+        )
+
+    if not vision_targets:
+        raise RuntimeError(
+            "No vision attention targets found. "
+            "Inspect model.visual.named_modules()."
+        )
+
+    rank0_print(
+        "Example language targets:",
+        language_targets[:4],
+    )
+
+    rank0_print(
+        "Example vision targets:",
+        vision_targets[:4],
+    )
+
+    rank0_print(
+        "==============================================\n"
+    )
+
+    return language_targets + vision_targets
+
+
+# =====================================================
+# CONFIGURE LANGUAGE + VISION QLORA
+# =====================================================
+
+def configure_lora(model, training_args):
+
+    rank0_print(
+        "\nPreparing 4-bit model for QLoRA..."
+    )
+
+    # Prepare quantized model for adapter training.
+    model = prepare_model_for_kbit_training(
+        model,
+        use_gradient_checkpointing=(
+            training_args.gradient_checkpointing
+        ),
+        gradient_checkpointing_kwargs={
+            "use_reentrant": False
+        },
+    )
+
+    # Find target modules after quantization.
+    target_modules = find_lora_targets(
+        model,
+        vision_last_n=4,
+    )
+
+    # ---------------------------------------------
+    # LORA CONFIGURATION
+    # ---------------------------------------------
+
+    lora_config = LoraConfig(
+        r=training_args.lora_r,
+        lora_alpha=training_args.lora_alpha,
+        lora_dropout=training_args.lora_dropout,
+        target_modules=target_modules,
+        bias="none",
+        task_type=TaskType.CAUSAL_LM,
+    )
+
+    # Attach adapters.
+    model = get_peft_model(
+        model,
+        lora_config,
+    )
+
+    # ---------------------------------------------
+    # VERIFY TRAINABLE PARAMETERS
+    # ---------------------------------------------
+
+    if get_rank() == 0:
+
+        print(
+            "\n========== TRAINABLE PARAMETERS =========="
+        )
+
+        model.print_trainable_parameters()
+
+        language_count = 0
+        vision_count = 0
+
+        for name, parameter in model.named_parameters():
+
+            if not parameter.requires_grad:
+                continue
+
+            if "visual.blocks." in name:
+                vision_count += parameter.numel()
+
+            elif "model.layers." in name:
+                language_count += parameter.numel()
+
+        print(
+            "Language LoRA parameters:",
+            f"{language_count:,}",
+        )
+
+        print(
+            "Vision LoRA parameters:",
+            f"{vision_count:,}",
+        )
+
+        if language_count == 0:
+            raise RuntimeError(
+                "Language LoRA parameters are not trainable."
+            )
+
+        if vision_count == 0:
+            raise RuntimeError(
+                "Vision LoRA parameters are not trainable."
+            )
+
+        print(
+            "==========================================\n"
+        )
+
     return model
 
 
+# =====================================================
+# LOSS-ONLY FORWARD OUTPUT
+# =====================================================
+
+class LossOnlyTrainer(Trainer):
+
+    def compute_loss(
+        self,
+        model,
+        inputs,
+        return_outputs=False,
+        num_items_in_batch=None,
+    ):
+
+        outputs = model(**inputs)
+
+        loss = outputs.loss
+
+        if loss is None:
+            raise RuntimeError(
+                "Model returned no training loss."
+            )
+
+        if return_outputs:
+            return loss, {"loss": loss}
+
+        return loss
+
+
+# =====================================================
+# MAIN TRAINING FUNCTION
+# =====================================================
+
 def train(attn_implementation="sdpa"):
+
     parser = transformers.HfArgumentParser(
-        (ModelArguments, DataArguments, TrainingArguments)
+        (
+            ModelArguments,
+            DataArguments,
+            TrainingArguments,
+        )
     )
-    model_args, data_args, training_args = parser.parse_args_into_dataclasses()
+
+    (
+        model_args,
+        data_args,
+        training_args,
+    ) = parser.parse_args_into_dataclasses()
+
+    # ---------------------------------------------
+    # GPU CONFIGURATION
+    # ---------------------------------------------
+
     if not torch.cuda.is_available():
-        raise RuntimeError("CUDA unavailable: enable Kaggle GPU accelerator")
-    device_index = local_rank()
-    if device_index >= torch.cuda.device_count():
-        raise RuntimeError(f"LOCAL_RANK={device_index} exceeds visible GPUs")
-    torch.cuda.set_device(device_index)
-    print(f"[rank {rank()}] CUDA:{device_index} {torch.cuda.get_device_name(device_index)}", flush=True)
-    rank0_print(f"world_size={os.environ.get('WORLD_SIZE', '1')}")
-    os.makedirs(training_args.output_dir, exist_ok=True)
+        raise RuntimeError(
+            "CUDA GPU is required."
+        )
+
+    local_rank = get_local_rank()
+
+    torch.cuda.set_device(local_rank)
+
+    print(
+        f"[Rank {get_rank()}] "
+        f"GPU {local_rank}: "
+        f"{torch.cuda.get_device_name(local_rank)}",
+        flush=True,
+    )
+
+    os.makedirs(
+        training_args.output_dir,
+        exist_ok=True,
+    )
+
+    # ---------------------------------------------
+    # MODEL CONFIGURATION
+    # ---------------------------------------------
 
     model_id = model_args.model_name_or_path
-    model_id_lower = model_id.lower()
-    is_qwen25 = "qwen2.5" in model_id_lower
-    if is_qwen25:
-        model_class = Qwen2_5_VLForConditionalGeneration
-        data_args.model_type = "qwen2.5vl"
-    elif "qwen3" in model_id_lower:
-        model_class = (Qwen3VLMoeForConditionalGeneration
-                       if "moe" in model_id_lower or "a3b" in model_id_lower
-                       else Qwen3VLForConditionalGeneration)
-        data_args.model_type = "qwen3vl"
-    else:
-        model_class = Qwen2VLForConditionalGeneration
-        data_args.model_type = "qwen2vl"
 
-    if training_args.lora_enable and not is_qwen25:
-        raise NotImplementedError(
-            "This 4-bit DDP QLoRA path is validated only for Qwen2.5-VL."
+    if "qwen2.5-vl" not in model_id.lower():
+        raise ValueError(
+            "This training script is configured "
+            "for Qwen2.5-VL models."
         )
 
-    load_kwargs = dict(
-        cache_dir=training_args.cache_dir,
-        attn_implementation=attn_implementation,
-        dtype=torch.float16 if not training_args.bf16 else torch.bfloat16,
+    data_args.model_type = "qwen2.5vl"
+
+    rank0_print(
+        "\nLoading model:",
+        model_id,
     )
-    if is_qwen25 and training_args.lora_enable:
-        load_kwargs.update(
-            quantization_config=BitsAndBytesConfig(
-                load_in_4bit=True,
-                bnb_4bit_quant_type="nf4",
-                bnb_4bit_compute_dtype=torch.float16,
-                bnb_4bit_use_double_quant=True,
-            ),
-            device_map={"": device_index},
-        )
-    model = model_class.from_pretrained(model_id, **load_kwargs)
-    memory("after model load")
 
-    processor = AutoProcessor.from_pretrained(model_id, use_fast=False)
+    # ---------------------------------------------
+    # LOAD QUANTIZED MODEL
+    # ---------------------------------------------
+
+    model = (
+        Qwen2_5_VLForConditionalGeneration
+        .from_pretrained(
+            model_id,
+            cache_dir=training_args.cache_dir,
+            quantization_config=get_4bit_config(),
+            dtype=torch.float16,
+            device_map={"": local_rank},
+            attn_implementation=attn_implementation,
+        )
+    )
+
+    print_gpu_memory(
+        "After model loading"
+    )
+
+    # ---------------------------------------------
+    # VERIFY 4-BIT MODEL
+    # ---------------------------------------------
+
+    verify_quantization(model)
+
+    # ---------------------------------------------
+    # PROCESSOR
+    # ---------------------------------------------
+
+    processor = AutoProcessor.from_pretrained(
+        model_id,
+        use_fast=False,
+    )
+
     tokenizer = AutoTokenizer.from_pretrained(
-        model_id, cache_dir=training_args.cache_dir,
+        model_id,
+        cache_dir=training_args.cache_dir,
         model_max_length=training_args.model_max_length,
-        padding_side="right", use_fast=False,
+        padding_side="right",
+        use_fast=False,
     )
+
+    # ---------------------------------------------
+    # GRADIENT CHECKPOINTING
+    # ---------------------------------------------
+
     if training_args.gradient_checkpointing:
         model.config.use_cache = False
 
-    if training_args.lora_enable:
-        model = prepare_model_for_kbit_training(
-            model,
-            use_gradient_checkpointing=training_args.gradient_checkpointing,
-        )
-        lora_config = LoraConfig(
-            r=training_args.lora_r if training_args.lora_r is not None else 16,
-            lora_alpha=(training_args.lora_alpha if training_args.lora_alpha is not None else 32),
-            lora_dropout=(training_args.lora_dropout if training_args.lora_dropout is not None else 0.05),
-            target_modules=["q_proj", "k_proj", "v_proj", "o_proj"],
-            bias="none", task_type=TaskType.CAUSAL_LM,
-        )
-        model = get_peft_model(model, lora_config)
-        if rank() == 0:
-            print(
-                "Gradient checkpointing:",
-                model.is_gradient_checkpointing
-            )
-        if rank() == 0:
-            model.print_trainable_parameters()
-        count = sum(p.numel() for p in model.parameters() if p.requires_grad)
-        if count == 0:
-            raise RuntimeError("No trainable LoRA parameters")
-        # Only for training; avoid DDP copying large logits in its output sink.
-        model = enable_loss_only_training_output(model)
-    else:
-        set_model(model_args, model)
-        if training_args.gradient_checkpointing and hasattr(model, "enable_input_require_grads"):
-            model.enable_input_require_grads()
-    memory("after LoRA setup")
+    # ---------------------------------------------
+    # APPLY QLORA
+    # ---------------------------------------------
 
-    # With gradient checkpointing, the non-reentrant variant is generally
-    # preferable for PEFT and avoids some reentrant/DDP interaction problems.
+    if not training_args.lora_enable:
+        raise ValueError(
+            "This script requires --lora_enable True."
+        )
+
+    model = configure_lora(
+        model,
+        training_args,
+    )
+
+    print_gpu_memory(
+        "After LoRA initialization"
+    )
+
+    # ---------------------------------------------
+    # DDP CONFIGURATION
+    # ---------------------------------------------
+
+    training_args.ddp_find_unused_parameters = False
+
     if training_args.gradient_checkpointing:
-        training_args.gradient_checkpointing_kwargs = {"use_reentrant": False}
-    # Appropriate for fixed adapter participation; if DDP reports unused
-    # parameters, revert this and inspect module targeting.
-    if int(os.environ.get("WORLD_SIZE", "1")) > 1:
-        training_args.ddp_find_unused_parameters = False
+        training_args.gradient_checkpointing_kwargs = {
+            "use_reentrant": False
+        }
 
-    data_module = make_supervised_data_module(processor, data_args=data_args)
-    trainer = Trainer(
+    # ---------------------------------------------
+    # DATASET
+    # ---------------------------------------------
+
+    rank0_print(
+        "\nPreparing training dataset..."
+    )
+
+    data_module = make_supervised_data_module(
+        processor,
+        data_args=data_args,
+    )
+
+    # ---------------------------------------------
+    # TRAINER
+    # ---------------------------------------------
+
+    trainer = LossOnlyTrainer(
         model=model,
         processing_class=tokenizer,
         args=training_args,
         **data_module,
     )
-    checkpoints = list(Path(training_args.output_dir).glob("checkpoint-*"))
-    rank0_print("Starting training", "(resuming checkpoint)" if checkpoints else "(new run)")
-    trainer.train(resume_from_checkpoint=True if checkpoints else None)
-    memory("after training")
 
-    # PEFT-aware Trainer.save_model saves adapter weights, not a full
-    # quantized state dict copied to CPU. All ranks participate as required.
-    trainer.save_model(training_args.output_dir)
+    # ---------------------------------------------
+    # TRAINING
+    # ---------------------------------------------
+
+    checkpoints = list(
+        Path(training_args.output_dir).glob(
+            "checkpoint-*"
+        )
+    )
+
+    rank0_print(
+        "\nStarting training..."
+    )
+
+    trainer.train(
+        resume_from_checkpoint=(
+            True if checkpoints else None
+        )
+    )
+
+    print_gpu_memory(
+        "After training"
+    )
+
+    # ---------------------------------------------
+    # SAVE LORA ADAPTER
+    # ---------------------------------------------
+
+    trainer.save_model(
+        training_args.output_dir
+    )
+
     trainer.save_state()
-    if trainer.is_world_process_zero():
-        processor.save_pretrained(training_args.output_dir)
-        rank0_print("Saved LoRA adapter and processor:", training_args.output_dir)
 
+    if trainer.is_world_process_zero():
+
+        processor.save_pretrained(
+            training_args.output_dir
+        )
+
+        rank0_print(
+            "\nTraining completed successfully."
+        )
+
+        rank0_print(
+            "Output:",
+            training_args.output_dir,
+        )
+
+
+# =====================================================
+# ENTRY POINT
+# =====================================================
 
 if __name__ == "__main__":
-    logging.basicConfig(level=logging.WARNING)
-    train(attn_implementation="sdpa")
-    # train(attn_implementation="flash_attention_2")
+
+    train(
+        attn_implementation="sdpa"
+    )
