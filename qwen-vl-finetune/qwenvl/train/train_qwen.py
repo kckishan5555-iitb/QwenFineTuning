@@ -18,6 +18,7 @@ import bitsandbytes as bnb
 
 from transformers import (
     Qwen2_5_VLForConditionalGeneration,
+    Qwen3VLForConditionalGeneration,
     AutoProcessor,
     AutoTokenizer,
     BitsAndBytesConfig,
@@ -446,13 +447,36 @@ def train(attn_implementation="sdpa"):
 
     model_id = model_args.model_name_or_path
 
-    if "qwen2.5-vl" not in model_id.lower():
-        raise ValueError(
-            "This training script is configured "
-            "for Qwen2.5-VL models."
-        )
+    # if "qwen2.5-vl" not in model_id.lower():
+        # raise ValueError(
+            # "This training script is configured "
+            # "for Qwen2.5-VL models."
+        # )
 
-    data_args.model_type = "qwen2.5vl"
+    model_id = model_args.model_name_or_path
+    model_id_lower = model_id.lower()
+
+    if "qwen3-vl" in model_id_lower:
+
+        model_class = Qwen3VLForConditionalGeneration
+        data_args.model_type = "qwen3vl"
+
+        rank0_print("Selected Qwen3-VL architecture")
+
+    elif "qwen2.5-vl" in model_id_lower:
+
+        model_class = Qwen2_5_VLForConditionalGeneration
+        data_args.model_type = "qwen2.5vl"
+
+        rank0_print("Selected Qwen2.5-VL architecture")
+
+    else:
+        raise ValueError(
+            f"Unsupported model: {model_id}"
+        )
+    
+
+    # data_args.model_type = "qwen2.5vl"
 
     rank0_print(
         "\nLoading model:",
@@ -463,16 +487,30 @@ def train(attn_implementation="sdpa"):
     # LOAD QUANTIZED MODEL
     # ---------------------------------------------
 
-    model = (
-        Qwen2_5_VLForConditionalGeneration
-        .from_pretrained(
-            model_id,
-            cache_dir=training_args.cache_dir,
-            quantization_config=get_4bit_config(),
-            dtype=torch.float16,
-            device_map={"": local_rank},
-            attn_implementation=attn_implementation,
-        )
+    # model = (
+        # Qwen2_5_VLForConditionalGeneration
+        # .from_pretrained(
+            # model_id,
+            # cache_dir=training_args.cache_dir,
+            # quantization_config=get_4bit_config(),
+            # dtype=torch.float16,
+            # device_map={"": local_rank},
+            # attn_implementation=attn_implementation,
+        # )
+    # )
+    
+    model = model_class.from_pretrained(
+        model_id,
+        cache_dir=training_args.cache_dir,
+        attn_implementation=attn_implementation,
+        quantization_config=BitsAndBytesConfig(
+            load_in_4bit=True,
+            bnb_4bit_quant_type="nf4",
+            bnb_4bit_compute_dtype=torch.float16,
+            bnb_4bit_use_double_quant=True,
+        ),
+        dtype=torch.float16,
+        device_map={"": local_rank},
     )
 
     print_gpu_memory(
