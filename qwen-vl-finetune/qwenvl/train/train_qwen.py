@@ -181,7 +181,8 @@ def find_lora_targets(model, vision_last_n=4):
     # VISION ATTENTION TARGETS
     # ---------------------------------------------
 
-    vision_blocks = model.visual.blocks
+    # vision_blocks = model.visual.blocks
+    vision_blocks = model.model.visual.blocks
 
     total_blocks = len(vision_blocks)
 
