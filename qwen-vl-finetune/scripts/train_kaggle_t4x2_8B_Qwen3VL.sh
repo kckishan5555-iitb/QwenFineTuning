@@ -21,7 +21,7 @@ MASTER_PORT=${MASTER_PORT:-29500}
 # Model Configuration
 # -----------------------------------------------------
 
-MODEL="Qwen/Qwen3-VL-4B-Instruct"
+MODEL="Qwen/Qwen3-VL-8B-Instruct"
 
 ENTRY_FILE="qwenvl/train/train_qwen.py"
 
@@ -35,7 +35,7 @@ DATASET="machine_opening"
 # Output Configuration
 # -----------------------------------------------------
 
-OUTPUT_DIR="/kaggle/working/qwen3_vl_4b_10frames"
+OUTPUT_DIR="/kaggle/working/qwen3_vl_8b_10frames"
 
 mkdir -p "${OUTPUT_DIR}"
 
@@ -61,7 +61,7 @@ fi
 # -----------------------------------------------------
 
 echo "========================================"
-echo "Qwen3-VL-4B QLoRA Training"
+echo "Qwen3-VL-8B QLoRA Training"
 echo "========================================"
 
 echo "Model: ${MODEL}"
