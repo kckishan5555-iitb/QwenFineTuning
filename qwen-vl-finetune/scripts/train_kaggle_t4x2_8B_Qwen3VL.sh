@@ -115,7 +115,7 @@ torchrun \
     \
     --output_dir "${OUTPUT_DIR}" \
     \
-    --num_train_epochs 3 \
+    --num_train_epochs 5 \
     --max_steps "${MAX_STEPS}" \
     \
     --per_device_train_batch_size 1 \
