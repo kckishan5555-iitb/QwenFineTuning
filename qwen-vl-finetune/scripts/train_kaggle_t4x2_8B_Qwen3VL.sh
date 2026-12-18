@@ -159,15 +159,15 @@ torchrun \
     # --video_min_frames 16 \
     # --video_max_frames 16 \
     \
-    --video_min_pixels 50176 \
-    --video_max_pixels 50176 \
-	# --video_min_pixels 75264 \
-    # --video_max_pixels 75264 \
+    # --video_min_pixels 50176 \
+    # --video_max_pixels 50176 \
+	--video_min_pixels 75264 \
+    --video_max_pixels 75264 \
     \
-    --min_pixels 50176 \
-    --max_pixels 50176 \
-	# --min_pixels 75264 \
-    # --max_pixels 75264 \
+    # --min_pixels 50176 \
+    # --max_pixels 50176 \
+	--min_pixels 75264 \
+    --max_pixels 75264 \
     \
     --report_to none
 
