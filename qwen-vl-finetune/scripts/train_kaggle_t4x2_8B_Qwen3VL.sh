@@ -139,8 +139,8 @@ torchrun \
     \
     --eval_strategy no \
     \
-    # --model_max_length 2048 \
-	--model_max_length 3072 \
+    --model_max_length 2048 \
+	# --model_max_length 3072 \
     \
     --gradient_checkpointing True \
     --gradient_checkpointing_kwargs '{"use_reentrant": false}' \
