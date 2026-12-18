@@ -53,7 +53,7 @@ if [ "${SMOKE_TEST}" = "1" ]; then
     echo "Running smoke test: 2 optimizer steps"
 else
     MAX_STEPS=-1
-    echo "Running full training: 3 epochs"
+    echo "Running full training: 5 epochs"
 fi
 
 # -----------------------------------------------------
@@ -71,14 +71,14 @@ echo "Output: ${OUTPUT_DIR}"
 echo "GPUs: 2 x Tesla T4"
 echo "Quantization: 4-bit NF4"
 
-echo "LoRA Rank: 8"
-echo "LoRA Alpha: 16"
+# echo "LoRA Rank: 8"
+# echo "LoRA Alpha: 16"
 
-echo "Video Frames: 10"
-echo "Video FPS: 1"
+# echo "Video Frames: 10"
+# echo "Video FPS: 1"
 
-echo "Video Pixel Budget: 50176"
-echo "Max Sequence Length: 2048"
+# echo "Video Pixel Budget: 50176"
+# echo "Max Sequence Length: 2048"
 
 echo "Batch Size per GPU: 1"
 echo "Gradient Accumulation: 4"
@@ -105,8 +105,10 @@ torchrun \
     --data_packing False \
     \
     --lora_enable True \
-    --lora_r 8 \
-    --lora_alpha 16 \
+    # --lora_r 8 \ 
+	--lora_r 16 \
+    # --lora_alpha 16 \
+	--lora_alpha 32 \
     --lora_dropout 0.05 \
     \
     --tune_mm_vision False \
@@ -130,12 +132,15 @@ torchrun \
     --logging_steps 1 \
     \
     --save_strategy steps \
-    --save_steps 100 \
-    --save_total_limit 2 \
+    # --save_steps 100 \
+    # --save_total_limit 2 \
+	--save_steps 50 \
+    --save_total_limit 6 \
     \
     --eval_strategy no \
     \
-    --model_max_length 2048 \
+    # --model_max_length 2048 \
+	--model_max_length 3072 \
     \
     --gradient_checkpointing True \
     --gradient_checkpointing_kwargs '{"use_reentrant": false}' \
@@ -147,15 +152,22 @@ torchrun \
     \
     --dataloader_num_workers 2 \
     \
-    --video_fps 1 \
-    --video_min_frames 10 \
-    --video_max_frames 10 \
+    # --video_fps 1 \
+    # --video_min_frames 10 \
+    # --video_max_frames 10 \
+	--video_fps 2 \
+    --video_min_frames 16 \
+    --video_max_frames 16 \
     \
-    --video_min_pixels 50176 \
-    --video_max_pixels 50176 \
+    # --video_min_pixels 50176 \
+    # --video_max_pixels 50176 \
+	--video_min_pixels 100352 \
+    --video_max_pixels 100352 \
     \
-    --min_pixels 50176 \
-    --max_pixels 50176 \
+    # --min_pixels 50176 \
+    # --max_pixels 50176 \
+	--min_pixels 100352 \
+    --max_pixels 100352 \
     \
     --report_to none
 
