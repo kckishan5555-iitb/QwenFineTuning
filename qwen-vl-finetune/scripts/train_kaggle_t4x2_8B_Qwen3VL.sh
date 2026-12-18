@@ -105,10 +105,10 @@ torchrun \
     --data_packing False \
     \
     --lora_enable True \
-    # --lora_r 8 \ 
-	--lora_r 16 \
-    # --lora_alpha 16 \
-	--lora_alpha 32 \
+    --lora_r 8 \ 
+	# --lora_r 16 \
+    --lora_alpha 16 \
+	# --lora_alpha 32 \
     --lora_dropout 0.05 \
     \
     --tune_mm_vision False \
@@ -152,22 +152,22 @@ torchrun \
     \
     --dataloader_num_workers 2 \
     \
-    # --video_fps 1 \
-    # --video_min_frames 10 \
-    # --video_max_frames 10 \
-	--video_fps 2 \
-    --video_min_frames 16 \
-    --video_max_frames 16 \
+    --video_fps 1 \
+    --video_min_frames 10 \
+    --video_max_frames 10 \
+	# --video_fps 2 \
+    # --video_min_frames 16 \
+    # --video_max_frames 16 \
     \
     # --video_min_pixels 50176 \
     # --video_max_pixels 50176 \
-	--video_min_pixels 100352 \
-    --video_max_pixels 100352 \
+	--video_min_pixels 75264 \
+    --video_max_pixels 75264 \
     \
     # --min_pixels 50176 \
     # --max_pixels 50176 \
-	--min_pixels 100352 \
-    --max_pixels 100352 \
+	--min_pixels 75264 \
+    --max_pixels 75264 \
     \
     --report_to none
 
