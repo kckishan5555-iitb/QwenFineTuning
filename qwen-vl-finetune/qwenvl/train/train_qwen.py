@@ -97,7 +97,7 @@ def configure_lora(model, training_args):
         model, use_gradient_checkpointing=training_args.gradient_checkpointing,
         gradient_checkpointing_kwargs={'use_reentrant': False},
     )
-    targets = find_lora_targets(model, vision_last_n=8) # In exp 1, n=4
+    targets = find_lora_targets(model, vision_last_n=6) # In exp 1, n=4
     config = LoraConfig(
         r=training_args.lora_r if training_args.lora_r is not None else 8,
         lora_alpha=training_args.lora_alpha if training_args.lora_alpha is not None else 16,
