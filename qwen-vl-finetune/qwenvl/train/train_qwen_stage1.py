@@ -144,13 +144,13 @@ def configure_stage1_lora(model, training_args):
     ###### Freeze Vision LoRA block 23
     ###### Continue training blocks 24, 25, 26
 
-    # for name, param in model.named_parameters():
+    for name, param in model.named_parameters():
 
-        # if (
-            # ".visual.blocks.23." in name
-            # and "lora_" in name
-        # ):
-            # param.requires_grad = False
+        if (
+            ".visual.blocks.23." in name
+            and "lora_" in name
+        ):
+            param.requires_grad = False
 
     # Stage 1 trains both Vision LoRA and Language LoRA.
     vision_params = 0
