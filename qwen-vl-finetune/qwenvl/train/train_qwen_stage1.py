@@ -123,6 +123,14 @@ def configure_stage1_lora(model, training_args):
         is_trainable=True,
     )
     
+    model.gradient_checkpointing_enable(
+        gradient_checkpointing_kwargs={
+            "use_reentrant": False
+        }
+    )
+
+    model.config.use_cache = False
+    
     print(
         "Gradient checkpointing:",
         model.is_gradient_checkpointing
