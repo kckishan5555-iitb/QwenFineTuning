@@ -4,8 +4,8 @@ import re
 
 MACHINE_OPENING = {
     "annotation_path": 
-    "/kaggle/input/datasets/kishanchouhan55iitb/videodataset-for2StageTraining/train_stage1.json",
-    "data_path": "/kaggle/input/datasets/kishanchouhan55iitb/videodataset-for2StageTraining/",
+    "/kaggle/input/datasets/kishanchouhan55iitb/videodataset-for2stagetraining/train_stage1.json",
+    "data_path": "/kaggle/input/datasets/kishanchouhan55iitb/videodataset-for2stagetraining/",
 }
 
 CAMBRIAN_737K = {
