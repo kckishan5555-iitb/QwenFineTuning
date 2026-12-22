@@ -123,16 +123,26 @@ def configure_stage1_lora(model, training_args):
         is_trainable=True,
     )
     
-    # Freeze Vision LoRA block 23
-    # Continue training blocks 24, 25, 26
+    print(
+        "Gradient checkpointing:",
+        model.is_gradient_checkpointing
+    )
 
-    for name, param in model.named_parameters():
+    print(
+        "Use cache:",
+        model.config.use_cache
+    )
+    
+    ###### Freeze Vision LoRA block 23
+    ###### Continue training blocks 24, 25, 26
 
-        if (
-            ".visual.blocks.23." in name
-            and "lora_" in name
-        ):
-            param.requires_grad = False
+    # for name, param in model.named_parameters():
+
+        # if (
+            # ".visual.blocks.23." in name
+            # and "lora_" in name
+        # ):
+            # param.requires_grad = False
 
     # Stage 1 trains both Vision LoRA and Language LoRA.
     vision_params = 0
